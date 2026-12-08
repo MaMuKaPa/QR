@@ -5,39 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>QR-Code Generator</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 440px; margin: 30px auto; padding: 0 15px; text-align: center; }
-    input[type="text"], select, button { width: 100%; padding: 10px; margin: 6px 0; box-sizing: border-box; font-size: 16px; }
-    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; text-align: left; }
-    .control-item { display: flex; flex-direction: column; font-size: 13px; color: #444; }
-    input[type="color"] { width: 100%; height: 38px; border: 1px solid #ccc; padding: 2px; cursor: pointer; background: #fff; }
-    button { background: #24292f; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
-    button:hover { background: #3b434b; }
+    body { font-family: -apple-system, sans-serif; max-width: 420px; margin: 30px auto; padding: 0 15px; text-align: center; }
+    input, select, button { width: 100%; padding: 10px; margin: 6px 0; box-sizing: border-box; font-size: 16px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; text-align: left; font-size: 13px; }
+    input[type="color"] { height: 38px; padding: 2px; border: 1px solid #ccc; }
+    button { background: #24292f; color: #fff; border: none; border-radius: 6px; font-weight: bold; }
     #card { margin-top: 20px; padding: 20px; border: 1px solid #ddd; border-radius: 8px; display: inline-block; }
-    #qrcode img { margin: 0 auto; display: block; width: 220px; height: 220px; image-rendering: pixelated; }
-    #subtitle { margin-top: 14px; font-weight: bold; word-wrap: break-word; max-width: 220px; }
+    #qrcode img { width: 220px; height: 220px; display: block; margin: 0 auto; image-rendering: pixelated; }
+    #subtitle { margin-top: 14px; font-weight: bold; max-width: 220px; word-wrap: break-word; }
   </style>
 </head>
 <body>
   <h2>QR-Code mit Untertitel</h2>
-
   <input type="text" id="url" placeholder="Link oder Text eingeben">
-  <input type="text" id="caption" placeholder="Untertitel eingeben (optional)">
-
-  <div class="controls">
-    <div class="control-item">
-      <label for="qrColor">QR-Code Farbe:</label>
-      <input type="color" id="qrColor" value="#000000">
-    </div>
-    <div class="control-item">
-      <label for="bgColor">Hintergrundfarbe:</label>
-      <input type="color" id="bgColor" value="#ffffff">
-    </div>
-    <div class="control-item">
-      <label for="textColor">Textfarbe:</label>
-      <input type="color" id="textColor" value="#000000">
-    </div>
-    <div class="control-item">
-      <label for="fontSize">Schriftgröße:</label>
+  <input type="text" id="caption" placeholder="Untertitel (optional)">
+  <div class="grid">
+    <div>QR-Farbe:<input type="color" id="qrColor" value="#000000"></div>
+    <div>Hintergrund:<input type="color" id="bgColor" value="#ffffff"></div>
+    <div>Textfarbe:<input type="color" id="textColor" value="#000000"></div>
+    <div>Schriftgröße:
       <select id="fontSize">
         <option value="14">Klein (14 px)</option>
         <option value="18" selected>Mittel (18 px)</option>
@@ -46,199 +32,103 @@
       </select>
     </div>
   </div>
-
   <button type="button" id="genBtn">QR-Code erstellen</button>
-
   <div id="card" style="display:none;">
     <div id="qrcode"></div>
     <div id="subtitle"></div>
   </div>
-  <br>
-  <button type="button" id="downloadBtn" style="display:none; margin-top: 12px;">Als PNG herunterladen</button>
+  <button type="button" id="dlBtn" style="display:none; margin-top:12px;">Als PNG herunterladen</button>
 
   <script>
     const QR = (function() {
-      const EXP = new Uint8Array(512);
-      const LOG = new Uint8Array(256);
+      const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
       for (let i = 0, x = 1; i < 255; i++) {
-        EXP[i] = EXP[i + 255] = x;
-        LOG[x] = i;
+        EXP[i] = EXP[i + 255] = x; LOG[x] = i;
         x = (x << 1) ^ (x & 128 ? 285 : 0);
       }
-      function mul(a, b) {
-        return a && b ? EXP[LOG[a] + LOG[b]] : 0;
-      }
-      function poly(deg) {
-        let p = new Array(1);
-        p[0] = 1;
+      const mul = (a, b) => a && b ? EXP[LOG[a] + LOG[b]] : 0;
+      const poly = (deg) => {
+        let p = new Array(1).fill(1);
         for (let i = 0; i < deg; i++) {
           const next = new Array(p.length + 1).fill(0);
-          for (let j = 0; j < p.length; j++) {
-            next[j] ^= p[j];
-            next[j + 1] ^= mul(p[j], EXP[i]);
-          }
+          for (let j = 0; j < p.length; j++) { next[j] ^= p[j]; next[j + 1] ^= mul(p[j], EXP[i]); }
           p = next;
         }
         return p;
-      }
-
-      const VERSIONS = [
+      };
+      const VER = [
         null,
-        { cap: 14, total: 26, ec: 10, blocks: 1, align: [] },
-        { cap: 26, total: 44, ec: 16, blocks: 1, align: [6, 18] },
-        { cap: 42, total: 70, ec: 26, blocks: 1, align: [6, 22] },
-        { cap: 62, total: 100, ec: 18, blocks: 2, align: [6, 26] },
-        { cap: 84, total: 134, ec: 24, blocks: 2, align: [6, 30] },
-        { cap: 106, total: 172, ec: 16, blocks: 4, align: [6, 34] },
-        { cap: 122, total: 196, ec: 18, blocks: 4, align: [6, 22, 38] },
-        { cap: 152, total: 242, ec: 22, blocks: 4, align: [6, 24, 42] },
-        { cap: 180, total: 292, ec: 22, blocks: 5, align: [6, 26, 46] },
-        { cap: 213, total: 346, ec: 26, blocks: 5, align: [6, 28, 50] }
+        { cap: 14, tot: 26, ec: 10, bl: 1, al: new Array() },
+        { cap: 26, tot: 44, ec: 16, bl: 1, al: new Array(6, 18) },
+        { cap: 42, tot: 70, ec: 26, bl: 1, al: new Array(6, 22) },
+        { cap: 62, tot: 100, ec: 18, bl: 2, al: new Array(6, 26) },
+        { cap: 84, tot: 134, ec: 24, bl: 2, al: new Array(6, 30) },
+        { cap: 106, tot: 172, ec: 16, bl: 4, al: new Array(6, 34) }
       ];
-
       return function(text) {
         const bytes = new TextEncoder().encode(text);
-        let ver = -1;
-        for (let i = 1; i < VERSIONS.length; i++) {
-          if (VERSIONS[i].cap >= bytes.length) { ver = i; break; }
-        }
-        if (ver === -1) throw new Error("Text ist zu lang (max. 213 Zeichen).");
-
-        const cfg = VERSIONS[ver];
-        const size = ver * 4 + 17;
-        const bits = [];
-        function push(val, len) {
-          for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
-        }
-
-        push(4, 4);
-        push(bytes.length, ver < 10 ? 8 : 16);
-        for (let i = 0; i < bytes.length; i++) push(bytes[i], 8);
-
-        const dataCodewords = cfg.total - cfg.ec * cfg.blocks;
-        push(0, Math.min(4, dataCodewords * 8 - bits.length));
+        const v = VER.findIndex((x, i) => i > 0 && x.cap >= bytes.length);
+        if (v === -1) throw new Error("Maximal 106 Zeichen möglich.");
+        const cfg = VER[v], size = v * 4 + 17, bits = new Array();
+        const push = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+        push(4, 4); push(bytes.length, 8);
+        bytes.forEach(b => push(b, 8));
+        const dcw = cfg.tot - cfg.ec * cfg.bl;
+        push(0, Math.min(4, dcw * 8 - bits.length));
         while (bits.length % 8) bits.push(0);
-
-        const data = [];
-        for (let i = 0; i < bits.length; i += 8) {
-          let b = 0;
-          for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
-          data.push(b);
-        }
-
-        const pads =;
-        for (let i = 0; data.length < dataCodewords; i++) data.push(pads[i % 2]);
-
-        const gen = poly(cfg.ec);
-        const blocks = [];
-        const ecBlocks = [];
-        const shortLen = Math.floor(dataCodewords / cfg.blocks);
-        const longBlocks = dataCodewords % cfg.blocks;
-        let offset = 0;
-
-        for (let b = 0; b < cfg.blocks; b++) {
-          const len = shortLen + (b >= cfg.blocks - longBlocks ? 1 : 0);
-          const chunk = data.slice(offset, offset + len);
-          offset += len;
-          blocks.push(chunk);
-
+        const data = new Array();
+        for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+        const pads = new Array(236, 17);
+        for (let i = 0; data.length < dcw; i++) data.push(pads[i % 2]);
+        const gen = poly(cfg.ec), blocks = new Array(), ecBlocks = new Array();
+        const sLen = Math.floor(dcw / cfg.bl), lBl = dcw % cfg.bl;
+        let off = 0;
+        for (let b = 0; b < cfg.bl; b++) {
+          const len = sLen + (b >= cfg.bl - lBl ? 1 : 0);
+          const chunk = data.slice(off, off + len); off += len; blocks.push(chunk);
           const rem = chunk.concat(new Array(cfg.ec).fill(0));
           for (let i = 0; i < chunk.length; i++) {
-            const factor = rem[i];
-            if (factor) {
-              for (let j = 0; j < gen.length; j++) rem[i + j] ^= mul(gen[j], factor);
-            }
+            if (rem[i]) for (let j = 0; j < gen.length; j++) rem[i + j] ^= mul(gen[j], rem[i]);
           }
           ecBlocks.push(rem.slice(chunk.length));
         }
-
-        const finalBytes = [];
-        const maxLen = shortLen + (longBlocks ? 1 : 0);
-        for (let i = 0; i < maxLen; i++) {
-          for (let b = 0; b < blocks.length; b++) {
-            if (i < blocks[b].length) finalBytes.push(blocks[b][i]);
-          }
-        }
-        for (let i = 0; i < cfg.ec; i++) {
-          for (let b = 0; b < ecBlocks.length; b++) finalBytes.push(ecBlocks[b][i]);
-        }
-
+        const fBytes = new Array(), maxL = sLen + (lBl ? 1 : 0);
+        for (let i = 0; i < maxL; i++) blocks.forEach(b => { if (i < b.length) fBytes.push(b[i]); });
+        for (let i = 0; i < cfg.ec; i++) ecBlocks.forEach(e => fBytes.push(e[i]));
         const mat = Array.from({ length: size }, () => new Array(size).fill(0));
         const res = Array.from({ length: size }, () => new Array(size).fill(false));
-        function set(r, c, v) {
-          if (r >= 0 && r < size && c >= 0 && c < size) {
-            mat[r][c] = v;
-            res[r][c] = true;
+        const set = (r, c, val) => { if (r >= 0 && r < size && c >= 0 && c < size) { mat[r][c] = val; res[r][c] = true; } };
+        const finder = (r, c) => {
+          for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+            const inB = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+            set(r + dr, c + dc, inB && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4)) ? 1 : 0);
           }
-        }
-
-        function finder(r, c) {
-          for (let dr = -1; dr <= 7; dr++) {
-            for (let dc = -1; dc <= 7; dc++) {
-              const inside = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
-              const dark = inside && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
-              set(r + dr, c + dc, dark ? 1 : 0);
-            }
-          }
-        }
-        finder(0, 0);
-        finder(0, size - 7);
-        finder(size - 7, 0);
-
-        for (let i = 8; i < size - 8; i++) {
-          set(6, i, i % 2 === 0 ? 1 : 0);
-          set(i, 6, i % 2 === 0 ? 1 : 0);
-        }
-
-        for (let ai = 0; ai < cfg.align.length; ai++) {
-          for (let aj = 0; aj < cfg.align.length; aj++) {
-            const r = cfg.align[ai];
-            const c = cfg.align[aj];
-            if (res[r][c]) continue;
-            for (let dr = -2; dr <= 2; dr++) {
-              for (let dc = -2; dc <= 2; dc++) {
-                set(r + dr, c + dc, Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0) ? 1 : 0);
-              }
-            }
-          }
-        }
-
-        const fmt = 0x5412;
+        };
+        finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+        for (let i = 8; i < size - 8; i++) { set(6, i, i % 2 === 0 ? 1 : 0); set(i, 6, i % 2 === 0 ? 1 : 0); }
+        cfg.al.forEach(r => cfg.al.forEach(c => {
+          if (res[r][c]) return;
+          for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++)
+            set(r + dr, c + dc, Math.abs(dr) === 2 || Math.abs(dc) === 2 || (!dr && !dc) ? 1 : 0);
+        }));
         for (let i = 0; i < 15; i++) {
-          const bit = (fmt >> i) & 1;
-          if (i < 6) set(8, i, bit);
-          else if (i < 8) set(8, i + 1, bit);
-          else set(8, size - 15 + i, bit);
-
-          if (i < 8) set(size - 1 - i, 8, bit);
-          else if (i < 9) set(15 - i, 8, bit);
-          else set(14 - i, 8, bit);
+          const bit = (0x5412 >> i) & 1;
+          set(8, i < 6 ? i : i < 8 ? i + 1 : size - 15 + i, bit);
+          set(i < 8 ? size - 1 - i : i < 9 ? 15 - i : 14 - i, 8, bit);
         }
         set(size - 8, 8, 1);
-
-        if (ver >= 7) {
-          const vTable = { 7: 0x07c94, 8: 0x085bc, 9: 0x09a99, 10: 0x0a4d3 };
-          const vBits = vTable[ver];
-          for (let i = 0; i < 18; i++) {
-            const b = (vBits >> i) & 1;
-            set(Math.floor(i / 3), size - 11 + (i % 3), b);
-            set(size - 11 + (i % 3), Math.floor(i / 3), b);
-          }
-        }
-
-        let bitIdx = 0;
+        let bIdx = 0;
         for (let right = size - 1; right >= 1; right -= 2) {
           if (right === 6) right = 5;
-          const upward = ((right + 1) & 2) === 0;
+          const up = ((right + 1) & 2) === 0;
           for (let step = 0; step < size; step++) {
-            const r = upward ? size - 1 - step : step;
+            const r = up ? size - 1 - step : step;
             for (let dx = 0; dx < 2; dx++) {
               const c = right - dx;
               if (!res[r][c]) {
-                const byte = finalBytes[bitIdx >> 3] || 0;
-                const raw = (byte >> (7 - (bitIdx & 7))) & 1;
+                const raw = ((fBytes[bIdx >> 3] || 0) >> (7 - (bIdx & 7))) & 1;
                 mat[r][c] = raw ^ ((r + c) % 2 === 0 ? 1 : 0);
-                bitIdx++;
+                bIdx++;
               }
             }
           }
@@ -247,16 +137,53 @@
       };
     })();
 
-    let currentDataUrl = "";
-
-    document.getElementById("genBtn").addEventListener("click", function() {
+    let currentImg = "";
+    document.getElementById("genBtn").onclick = function() {
       const url = document.getElementById("url").value.trim();
-      const caption = document.getElementById("caption").value.trim();
-      const qrColor = document.getElementById("qrColor").value;
-      const bgColor = document.getElementById("bgColor").value;
-      const textColor = document.getElementById("textColor").value;
-      const fontSize = document.getElementById("fontSize").value;
+      const cap = document.getElementById("caption").value.trim();
+      const qrC = document.getElementById("qrColor").value;
+      const bgC = document.getElementById("bgColor").value;
+      if (!url) return alert("Bitte Text oder Link eingeben.");
+      try {
+        const m = QR(url), n = m.length, sc = Math.max(4, Math.floor(220 / n)), sz = n * sc;
+        const cv = document.createElement("canvas"); cv.width = sz; cv.height = sz;
+        const ctx = cv.getContext("2d");
+        ctx.fillStyle = bgC; ctx.fillRect(0, 0, sz, sz); ctx.fillStyle = qrC;
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (m[r][c]) ctx.fillRect(c * sc, r * sc, sc, sc);
+        currentImg = cv.toDataURL("image/png");
+        document.getElementById("qrcode").innerHTML = `<img src="${currentImg}">`;
+        const card = document.getElementById("card"), sub = document.getElementById("subtitle");
+        card.style.backgroundColor = bgC; card.style.display = "inline-block";
+        sub.innerText = cap; sub.style.color = document.getElementById("textColor").value;
+        sub.style.fontSize = document.getElementById("fontSize").value + "px";
+        sub.style.display = cap ? "block" : "none";
+        document.getElementById("dlBtn").style.display = "block";
+      } catch (e) { alert(e.message); }
+    };
 
-      if (!url) {
-        alert("Bitte gib zuerst einen Link oder Text ein.");
-        return;
+    document.getElementById("dlBtn").onclick = function() {
+      if (!currentImg) return;
+      const img = new Image();
+      img.onload = function() {
+        const cap = document.getElementById("subtitle").innerText;
+        const fs = parseInt(document.getElementById("fontSize").value, 10);
+        const pad = 24, qrSz = 220, tSp = cap ? fs + 24 : 0;
+        const cv = document.createElement("canvas");
+        cv.width = qrSz + pad * 2; cv.height = qrSz + pad * 2 + tSp;
+        const ctx = cv.getContext("2d");
+        ctx.fillStyle = document.getElementById("bgColor").value;
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, pad, pad, qrSz, qrSz);
+        if (cap) {
+          ctx.fillStyle = document.getElementById("textColor").value;
+          ctx.font = `bold ${fs}px sans-serif`; ctx.textAlign = "center";
+          ctx.fillText(cap, cv.width / 2, qrSz + pad + fs + 10);
+        }
+        const a = document.createElement("a"); a.download = "qr-code.png"; a.href = cv.toDataURL("image/png"); a.click();
+      };
+      img.src = currentImg;
+    };
+  </script>
+</body>
+</html>
