@@ -11,7 +11,7 @@
     input[type="color"] { height: 38px; padding: 2px; border: 1px solid #ccc; background: #fff; }
     button { background: #24292f; color: #fff; border: none; border-radius: 6px; font-weight: bold; }
     #result { margin-top: 20px; display: none; }
-    #finalImg { max-width: 100%; border: 1px solid #ddd; border-radius: 8px; }
+    #finalImg { max-width: 100%; border: 1px solid #ddd; border-radius: 8px; image-rendering: pixelated; }
   </style>
 </head>
 <body>
@@ -39,44 +39,182 @@
   </div>
 
   <script>
+    const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+    for (let i = 0, x = 1; i < 255; i++) {
+      EXP[i] = EXP[i + 255] = x; LOG[x] = i;
+      x = (x << 1) ^ (x & 128 ? 285 : 0);
+    }
+    const mul = (a, b) => a && b ? EXP[LOG[a] + LOG[b]] : 0;
+
+    function rsEncode(data, ecLen) {
+      let gen = new Array(1).fill(1);
+      for (let i = 0; i < ecLen; i++) {
+        const next = new Array(gen.length + 1).fill(0);
+        for (let j = 0; j < gen.length; j++) {
+          next[j] ^= gen[j];
+          next[j + 1] ^= mul(gen[j], EXP[i]);
+        }
+        gen = next;
+      }
+      const rem = data.concat(new Array(ecLen).fill(0));
+      for (let i = 0; i < data.length; i++) {
+        const f = rem[i];
+        if (f) for (let j = 0; j < gen.length; j++) rem[i + j] ^= mul(gen[j], f);
+      }
+      return rem.slice(data.length);
+    }
+
+    function buildQR(text) {
+      const bytes = new TextEncoder().encode(text);
+      const specs = new Array(
+        null,
+        { cap: 14, dc: 16, ec: 10, bl: 1, al: new Array() },
+        { cap: 26, dc: 28, ec: 16, bl: 1, al: new Array(6, 18) },
+        { cap: 42, dc: 44, ec: 26, bl: 1, al: new Array(6, 22) },
+        { cap: 62, dc: 64, ec: 18, bl: 2, al: new Array(6, 26) },
+        { cap: 84, dc: 86, ec: 24, bl: 2, al: new Array(6, 30) },
+        { cap: 106, dc: 108, ec: 16, bl: 4, al: new Array(6, 34) },
+        { cap: 122, dc: 124, ec: 18, bl: 4, al: new Array(6, 22, 38) },
+        { cap: 152, dc: 154, ec: 22, bl: 4, al: new Array(6, 24, 42) },
+        { cap: 180, dc: 182, ec: 22, bl: 5, al: new Array(6, 26, 46) },
+        { cap: 213, dc: 216, ec: 26, bl: 5, al: new Array(6, 28, 50) }
+      );
+      let ver = 0;
+      for (let v = 1; v <= 10; v++) if (bytes.length <= specs[v].cap) { ver = v; break; }
+      if (!ver) throw new Error("Maximal 213 Zeichen möglich.");
+
+      const cfg = specs[ver], sz = ver * 4 + 17, bits = new Array();
+      const push = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+      push(4, 4);
+      push(bytes.length, ver < 10 ? 8 : 16);
+      for (let i = 0; i < bytes.length; i++) push(bytes[i], 8);
+      push(0, Math.min(4, cfg.dc * 8 - bits.length));
+      while (bits.length % 8) bits.push(0);
+
+      const data = new Array();
+      for (let i = 0; i < bits.length; i += 8) {
+        let b = 0;
+        for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+        data.push(b);
+      }
+      const pads = new Array(236, 17);
+      for (let i = 0; data.length < cfg.dc; i++) data.push(pads[i % 2]);
+
+      const blocks = new Array(), ecBlocks = new Array();
+      const sLen = Math.floor(cfg.dc / cfg.bl), lBl = cfg.dc % cfg.bl;
+      let off = 0;
+      for (let b = 0; b < cfg.bl; b++) {
+        const len = sLen + (b >= cfg.bl - lBl ? 1 : 0);
+        const chunk = data.slice(off, off + len);
+        off += len;
+        blocks.push(chunk);
+        ecBlocks.push(rsEncode(chunk, cfg.ec));
+      }
+
+      const codewords = new Array();
+      const maxL = sLen + (lBl ? 1 : 0);
+      for (let i = 0; i < maxL; i++) for (let b = 0; b < cfg.bl; b++) if (i < blocks[b].length) codewords.push(blocks[b][i]);
+      for (let i = 0; i < cfg.ec; i++) for (let b = 0; b < cfg.bl; b++) codewords.push(ecBlocks[b][i]);
+
+      const mod = Array.from({ length: sz }, () => new Array(sz).fill(null));
+      const finder = (r, c) => {
+        for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+          if (r + dr < 0 || r + dr >= sz || c + dc < 0 || c + dc >= sz) continue;
+          const on = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+            (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+          mod[r + dr][c + dc] = on ? 1 : 0;
+        }
+      };
+      finder(0, 0); finder(0, sz - 7); finder(sz - 7, 0);
+
+      for (let i = 0; i < cfg.al.length; i++) {
+        for (let j = 0; j < cfg.al.length; j++) {
+          const r = cfg.al[i], c = cfg.al[j];
+          if (mod[r][c] !== null) continue;
+          for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++)
+            mod[r + dr][c + dc] = (Math.abs(dr) === 2 || Math.abs(dc) === 2 || (!dr && !dc)) ? 1 : 0;
+        }
+      }
+
+      for (let i = 8; i < sz - 8; i++) {
+        if (mod[6][i] === null) mod[6][i] = i % 2 === 0 ? 1 : 0;
+        if (mod[i][6] === null) mod[i][6] = i % 2 === 0 ? 1 : 0;
+      }
+
+      const fmt = 0x5412;
+      for (let i = 0; i < 15; i++) {
+        const b = (fmt >>> i) & 1;
+        mod[i < 6 ? i : i < 8 ? i + 1 : sz - 15 + i][8] = b;
+        mod[8][i < 8 ? sz - 1 - i : i < 9 ? 15 - i : 14 - i] = b;
+      }
+      mod[sz - 8][8] = 1;
+
+      if (ver >= 7) {
+        const vTable = { 7: 0x07c94, 8: 0x085bc, 9: 0x09a99, 10: 0x0a4d3 };
+        const vBits = vTable[ver];
+        for (let i = 0; i < 18; i++) {
+          const b = (vBits >>> i) & 1;
+          mod[Math.floor(i / 3)][sz - 11 + (i % 3)] = b;
+          mod[sz - 11 + (i % 3)][Math.floor(i / 3)] = b;
+        }
+      }
+
+      let bitIdx = 0;
+      for (let right = sz - 1; right > 0; right -= 2) {
+        if (right === 6) right--;
+        const up = ((right + 1) & 2) === 0;
+        for (let step = 0; step < sz; step++) {
+          const r = up ? sz - 1 - step : step;
+          for (let dx = 0; dx < 2; dx++) {
+            const c = right - dx;
+            if (mod[r][c] === null) {
+              const raw = ((codewords[bitIdx >> 3] || 0) >>> (7 - (bitIdx & 7))) & 1;
+              mod[r][c] = raw ^ ((r + c) % 2 === 0 ? 1 : 0);
+              bitIdx++;
+            }
+          }
+        }
+      }
+      return mod;
+    }
+
     function makeQR() {
       const text = document.getElementById("url").value.trim();
       if (!text) return alert("Bitte einen Link oder Text eingeben.");
-
       const cap = document.getElementById("caption").value.trim();
-      const qrHex = document.getElementById("qrColor").value.slice(1);
-      const bgHex = document.getElementById("bgColor").value.slice(1);
-      const bgFull = document.getElementById("bgColor").value;
-      const txtCol = document.getElementById("textColor").value;
+      const qrC = document.getElementById("qrColor").value;
+      const bgC = document.getElementById("bgColor").value;
+      const txtC = document.getElementById("textColor").value;
       const fs = parseInt(document.getElementById("fontSize").value, 10);
 
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = function() {
-        const pad = 24, size = 260, textSpace = cap ? fs + 28 : 0;
+      try {
+        const mod = buildQR(text);
+        const n = mod.length, scale = Math.max(6, Math.floor(260 / n)), qrPx = n * scale, pad = 28;
+        const textSpace = cap ? fs + 28 : 0;
         const cv = document.createElement("canvas");
-        cv.width = size + pad * 2;
-        cv.height = size + pad * 2 + textSpace;
+        cv.width = qrPx + pad * 2;
+        cv.height = qrPx + pad * 2 + textSpace;
         const ctx = cv.getContext("2d");
 
-        ctx.fillStyle = bgFull;
+        ctx.fillStyle = bgC;
         ctx.fillRect(0, 0, cv.width, cv.height);
-        ctx.drawImage(img, pad, pad, size, size);
-
+        ctx.fillStyle = qrC;
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) {
+            if (mod[r][c]) ctx.fillRect(pad + c * scale, pad + r * scale, scale, scale);
+          }
+        }
         if (cap) {
-          ctx.fillStyle = txtCol;
+          ctx.fillStyle = txtC;
           ctx.font = "bold " + fs + "px -apple-system, sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText(cap, cv.width / 2, pad + size + fs + 12);
+          ctx.fillText(cap, cv.width / 2, pad + qrPx + fs + 12);
         }
-
         document.getElementById("finalImg").src = cv.toDataURL("image/png");
         document.getElementById("result").style.display = "block";
-      };
-      img.onerror = function() {
-        alert("Fehler beim Laden des QR-Codes. Bitte Internetverbindung prüfen.");
-      };
-      img.src = "https://qrserver.com" + qrHex + "&bgcolor=" + bgHex + "&data=" + encodeURIComponent(text);
+      } catch (e) {
+        alert(e.message);
+      }
     }
   </script>
 </body>
