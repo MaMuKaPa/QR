@@ -9,10 +9,9 @@
     input, select, button { width: 100%; padding: 10px; margin: 6px 0; box-sizing: border-box; font-size: 16px; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; text-align: left; font-size: 13px; }
     input[type="color"] { height: 38px; padding: 2px; border: 1px solid #ccc; background: #fff; }
-    button { background: #24292f; color: #fff; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; }
-    #resultWrap { margin-top: 20px; display: none; }
+    button { background: #24292f; color: #fff; border: none; border-radius: 6px; font-weight: bold; }
+    #result { margin-top: 20px; display: none; }
     #finalImg { max-width: 100%; border: 1px solid #ddd; border-radius: 8px; }
-    .hint { font-size: 13px; color: #555; margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -32,197 +31,53 @@
       </select>
     </div>
   </div>
-  <button type="button" id="genBtn">QR-Code erstellen</button>
+  <button type="button" onclick="makeQR()">QR-Code erstellen</button>
 
-  <div id="resultWrap">
-    <img id="finalImg" alt="Fertiger QR-Code">
-    <div class="hint">Tipp fürs iPad: Lange auf das Bild tippen → „In ‚Fotos‘ sichern“</div>
-    <button type="button" id="dlBtn" style="margin-top:10px;">Als PNG herunterladen</button>
+  <div id="result">
+    <img id="finalImg" alt="QR-Code">
+    <p style="font-size:13px;color:#555;">Auf dem iPad lange auf das Bild drücken → „In ‚Fotos‘ sichern“</p>
   </div>
 
   <script>
-    // Standardkonformer QR-Code Generator (Kazuhiko Arase, MIT-Lizenz, kompakt)
-    const QRCodeGen = (function() {
-      const PAD0 = 0xEC, PAD1 = 0x11;
-      const EXP = new Array(256), LOG = new Array(256);
-      for (let i = 0; i < 8; i++) EXP[i] = 1 << i;
-      for (let i = 8; i < 256; i++) EXP[i] = EXP[i - 4] ^ EXP[i - 5] ^ EXP[i - 6] ^ EXP[i - 8];
-      for (let i = 0; i < 255; i++) LOG[EXP[i]] = i;
-      const glog = n => { if (n < 1) throw new Error("glog"); return LOG[n]; };
-      const gexp = n => { while (n < 0) n += 255; while (n >= 256) n -= 255; return EXP[n]; };
+    function makeQR() {
+      const text = document.getElementById("url").value.trim();
+      if (!text) return alert("Bitte einen Link oder Text eingeben.");
 
-      function Poly(num, shift) {
-        let offset = 0;
-        while (offset < num.length && num[offset] === 0) offset++;
-        this.num = new Array(num.length - offset + shift);
-        for (let i = 0; i < num.length - offset; i++) this.num[i] = num[i + offset];
-      }
-      Poly.prototype.get = function(i) { return this.num[i]; };
-      Poly.prototype.len = function() { return this.num.length; };
-      Poly.prototype.mul = function(e) {
-        const num = new Array(this.len() + e.len() - 1).fill(0);
-        for (let i = 0; i < this.len(); i++)
-          for (let j = 0; j < e.len(); j++)
-            num[i + j] ^= gexp(glog(this.get(i)) + glog(e.get(j)));
-        return new Poly(num, 0);
+      const cap = document.getElementById("caption").value.trim();
+      const qrHex = document.getElementById("qrColor").value.slice(1);
+      const bgHex = document.getElementById("bgColor").value.slice(1);
+      const bgFull = document.getElementById("bgColor").value;
+      const txtCol = document.getElementById("textColor").value;
+      const fs = parseInt(document.getElementById("fontSize").value, 10);
+
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = function() {
+        const pad = 24, size = 260, textSpace = cap ? fs + 28 : 0;
+        const cv = document.createElement("canvas");
+        cv.width = size + pad * 2;
+        cv.height = size + pad * 2 + textSpace;
+        const ctx = cv.getContext("2d");
+
+        ctx.fillStyle = bgFull;
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(img, pad, pad, size, size);
+
+        if (cap) {
+          ctx.fillStyle = txtCol;
+          ctx.font = "bold " + fs + "px -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(cap, cv.width / 2, pad + size + fs + 12);
+        }
+
+        document.getElementById("finalImg").src = cv.toDataURL("image/png");
+        document.getElementById("result").style.display = "block";
       };
-      Poly.prototype.mod = function(e) {
-        if (this.len() - e.len() < 0) return this;
-        const ratio = glog(this.get(0)) - glog(e.get(0));
-        const num = this.num.slice();
-        for (let i = 0; i < e.len(); i++) num[i] ^= gexp(glog(e.get(i)) + ratio);
-        return new Poly(num, 0).mod(e);
+      img.onerror = function() {
+        alert("Fehler beim Laden des QR-Codes. Bitte Internetverbindung prüfen.");
       };
-
-      const RS_BLOCKS = [
-        null,
-        new Array(1, 26, 16),
-        new Array(1, 44, 28),
-        new Array(1, 70, 44),
-        new Array(2, 50, 32),
-        new Array(2, 67, 43),
-        new Array(4, 43, 27),
-        new Array(4, 49, 31),
-        new Array(2, 60, 38, 2, 61, 39),
-        new Array(3, 58, 36, 2, 59, 37),
-        new Array(4, 69, 43, 1, 70, 44)
-      ];
-      const ALIGN = [
-        new Array(), new Array(), new Array(6, 18), new Array(6, 22), new Array(6, 26),
-        new Array(6, 30), new Array(6, 34), new Array(6, 22, 38), new Array(6, 24, 42),
-        new Array(6, 26, 46), new Array(6, 28, 50)
-      ];
-
-      function getBCHTypeInfo(data) {
-        let d = data << 10;
-        const g = 0x537;
-        const digit = n => { let i = 0; while (n !== 0) { i++; n >>>= 1; } return i; };
-        while (digit(d) - digit(g) >= 0) d ^= (g << (digit(d) - digit(g)));
-        return ((data << 10) | d) ^ 0x5412;
-      }
-      function getBCHTypeNumber(data) {
-        let d = data << 12;
-        const g = 0x1f25;
-        const digit = n => { let i = 0; while (n !== 0) { i++; n >>>= 1; } return i; };
-        while (digit(d) - digit(g) >= 0) d ^= (g << (digit(d) - digit(g)));
-        return (data << 12) | d;
-      }
-
-      return function(text) {
-        const bytes = new TextEncoder().encode(text);
-        let type = 1;
-        for (; type <= 10; type++) {
-          const r = RS_BLOCKS[type];
-          let cap = 0;
-          for (let i = 0; i < r.length; i += 3) cap += r[i] * r[i + 2];
-          if (cap >= bytes.length + (type < 10 ? 2 : 3)) break;
-        }
-        if (type > 10) throw new Error("Text ist zu lang (max. ca. 210 Zeichen).");
-
-        const buf = new Array();
-        let bitLen = 0;
-        const put = (num, len) => {
-          for (let i = 0; i < len; i++) {
-            const bit = ((num >>> (len - i - 1)) & 1) === 1;
-            const idx = Math.floor(bitLen / 8);
-            if (buf.length <= idx) buf.push(0);
-            if (bit) buf[idx] |= (0x80 >>> (bitLen % 8));
-            bitLen++;
-          }
-        };
-        put(4, 4);
-        put(bytes.length, type < 10 ? 8 : 16);
-        for (let i = 0; i < bytes.length; i++) put(bytes[i], 8);
-
-        const rSpec = RS_BLOCKS[type];
-        const blocks = new Array();
-        let totalData = 0;
-        for (let i = 0; i < rSpec.length; i += 3) {
-          for (let j = 0; j < rSpec[i]; j++) {
-            blocks.push({ total: rSpec[i + 1], data: rSpec[i + 2] });
-            totalData += rSpec[i + 2];
-          }
-        }
-        if (bitLen + 4 <= totalData * 8) put(0, 4);
-        while (bitLen % 8 !== 0) put(0, 1);
-        while (buf.length < totalData) {
-          buf.push(PAD0);
-          if (buf.length >= totalData) break;
-          buf.push(PAD1);
-        }
-
-        let offset = 0, maxDc = 0, maxEc = 0;
-        const dcdata = new Array(blocks.length), ecdata = new Array(blocks.length);
-        for (let r = 0; r < blocks.length; r++) {
-          const dcCount = blocks[r].data;
-          const ecCount = blocks[r].total - dcCount;
-          maxDc = Math.max(maxDc, dcCount);
-          maxEc = Math.max(maxEc, ecCount);
-          dcdata[r] = buf.slice(offset, offset + dcCount);
-          offset += dcCount;
-
-          let rsPoly = new Poly(new Array(1).fill(1), 0);
-          for (let i = 0; i < ecCount; i++) rsPoly = rsPoly.mul(new Poly(new Array(1, gexp(i)), 0));
-          const rawPoly = new Poly(dcdata[r], rsPoly.len() - 1);
-          const modPoly = rawPoly.mod(rsPoly);
-          ecdata[r] = new Array(rsPoly.len() - 1).fill(0);
-          for (let i = 0; i < ecdata[r].length; i++) {
-            const modIdx = i + modPoly.len() - ecdata[r].length;
-            ecdata[r][i] = modIdx >= 0 ? modPoly.get(modIdx) : 0;
-          }
-        }
-
-        const data = new Array();
-        for (let i = 0; i < maxDc; i++)
-          for (let r = 0; r < blocks.length; r++) if (i < dcdata[r].length) data.push(dcdata[r][i]);
-        for (let i = 0; i < maxEc; i++)
-          for (let r = 0; r < blocks.length; r++) if (i < ecdata[r].length) data.push(ecdata[r][i]);
-
-        const count = type * 4 + 17;
-        const mod = Array.from({ length: count }, () => new Array(count).fill(null));
-        const probe = (row, col) => {
-          for (let r = -1; r <= 7; r++) {
-            if (row + r <= -1 || count <= row + r) continue;
-            for (let c = -1; c <= 7; c++) {
-              if (col + c <= -1 || count <= col + c) continue;
-              mod[row + r][col + c] = (0 <= r && r <= 6 && (c === 0 || c === 6)) ||
-                (0 <= c && c <= 6 && (r === 0 || r === 6)) ||
-                (2 <= r && r <= 4 && 2 <= c && c <= 4);
-            }
-          }
-        };
-        probe(0, 0); probe(count - 7, 0); probe(0, count - 7);
-
-        const pos = ALIGN[type];
-        for (let i = 0; i < pos.length; i++) {
-          for (let j = 0; j < pos.length; j++) {
-            const row = pos[i], col = pos[j];
-            if (mod[row][col] !== null) continue;
-            for (let r = -2; r <= 2; r++)
-              for (let c = -2; c <= 2; c++)
-                mod[row + r][col + c] = (r === -2 || r === 2 || c === -2 || c === 2 || (r === 0 && c === 0));
-          }
-        }
-
-        for (let r = 8; r < count - 8; r++) if (mod[r][6] === null) mod[r][6] = (r % 2 === 0);
-        for (let c = 8; c < count - 8; c++) if (mod[6][c] === null) mod[6][c] = (c % 2 === 0);
-
-        const bits = getBCHTypeInfo(0); // Level M (0) + Maske 0 (0)
-        for (let i = 0; i < 15; i++) {
-          const b = ((bits >> i) & 1) === 1;
-          if (i < 6) mod[i][8] = b; else if (i < 8) mod[i + 1][8] = b; else mod[count - 15 + i][8] = b;
-          if (i < 8) mod[8][count - i - 1] = b; else if (i < 9) mod[8][15 - i - 1 + 1] = b; else mod[8][15 - i - 1] = b;
-        }
-        mod[count - 8][8] = true;
-
-        if (type >= 7) {
-          const vbits = getBCHTypeNumber(type);
-          for (let i = 0; i < 18; i++) {
-            const b = ((vbits >> i) & 1) === 1;
-            mod[Math.floor(i / 3)][i % 3 + count - 8 - 3] = b;
-            mod[i % 3 + count - 8 - 3][Math.floor(i / 3)] = b;
-          }
-        }
-
-        let inc = -1, row = count - 1, bitIndex = 7, byteIndex = 0;
-        for (let col = count - 1; col > 0; col -= 2) {
+      img.src = "https://qrserver.com" + qrHex + "&bgcolor=" + bgHex + "&data=" + encodeURIComponent(text);
+    }
+  </script>
+</body>
+</html>
