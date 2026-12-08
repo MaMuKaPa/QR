@@ -66,7 +66,10 @@
       const textColor = document.getElementById("textColor").value;
       const fontSize = document.getElementById("fontSize").value;
 
-      if (!url) return;
+      if (!url) {
+        alert("Bitte gib zuerst einen Link oder Text ein.");
+        return;
+      }
 
       const qrDiv = document.getElementById("qrcode");
       qrDiv.innerHTML = "";
